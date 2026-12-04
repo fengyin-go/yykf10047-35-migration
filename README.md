@@ -77,3 +77,59 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 观测日期格式迁移（S11）
+
+观测记录的「观测时间」曾混用两种写法：旧登记页的纯日期（如 O88 的 `2026-06-30`）
+与新登记页带时区的日期时间（如 O89 的 `2026-06-30T20:30:00Z`）。上线后统一迁移为
+带格式版本，并把转换结果同步到「仪器校准复核清单」核对校准期限。
+
+### 日期口径（不可混用）
+
+- **纯日期**只解释为原业务日期（`业务日期=2026-06-30`，`观测时刻=null`，
+  `未记录精确时刻=true`），**绝不编造精确观测时刻**；详情页会明确显示「未记录精确时刻」。
+- **带时区日期时间**保留原始输入（`原始观测时间`），规范值按业务时区
+  （默认 `Asia/Shanghai`，可用环境变量 `BUSINESS_TIMEZONE` 覆盖）格式化并换算业务日期：
+  `2026-06-30T20:30:00Z` → 业务时区 `2026-07-01T04:30:00+08:00`，业务日期
+  `2026-07-01`，因此 O89 不会被截串错误归到 O88 的 `2026-06-30` 业务日。
+- **无法解析的旧值**不覆盖原 `观测时间`，原样保留并置 `日期状态=待补证`；
+  校准复核清单据此展示原输入，校准端可登记补证材料或凭凭证确认业务日期。
+- 每条记录都带 `原始观测时间 / 业务日期 / 业务时区 / 时刻精度 / 日期口径 / 口径说明 /
+  日期格式版本 / 日期迁移批次` 等追溯字段；详情弹窗的「追查链」可从原输入一路追到
+  解释口径、业务日期、规范值、迁移批次与仪器校准期限核对结果。
+
+### 触发迁移与回滚
+
+- 命令行（数据库升级步骤，支持 `--dry-run` / `--force` / `--list-batches` / `--rollback`）：
+
+  ```bash
+  cd backend
+  .venv/bin/python migrate_observation_dates.py --dry-run
+  .venv/bin/python migrate_observation_dates.py
+  .venv/bin/python migrate_observation_dates.py --list-batches
+  .venv/bin/python migrate_observation_dates.py --rollback <batch_id>
+  ```
+
+- HTTP 接口：
+  - `POST /api/observation/date-migration/run`（body 可选 `{"dry_run": false, "force": false}`；
+    别名 `POST /api/observation/migrate`、`/api/observation/migrate-dates`）
+  - `GET  /api/observation/date-migration/status`（别名 `/api/observation/migration-status`）
+  - `GET  /api/observation/date-migration/batches`
+  - `POST /api/observation/date-migration/rollback`（body `{"batch_id": "..."}`）
+  - `GET  /api/instrument/review-checklist`（别名 `/api/instrument/calibration-checklist`、
+    `/api/observation/review-checklist`、`/api/observation/calibration-checklist`）
+  - `POST /api/instrument/review-checklist/sync`（清单快照留痕）
+  - `POST /api/instrument/review-checklist/supplement`
+    （body `{"observation_id": 99, "evidence": "...", "confirmed_business_date": "2026-06-30"}`）
+
+- 迁移是**幂等、非破坏**的：每批在 `migration_batches` 表保存受影响行的迁移前快照；
+  回滚按批次恢复原「观测时间」并清除迁移口径键，**不删除任何记录**，迁移后登记的
+  校准补证信息也保留。切换期间旧登记页提交的纯日期仍由 `POST /api/observation`
+  正常接受并按同一口径落库（前端观测登记框同时接受 `YYYY-MM-DD` 与 ISO 日期时间）。
+
+### 前端
+
+观测记录页头部提供「日期格式迁移」「仪器校准复核清单」按钮；每行有「详情」入口，
+详情弹窗展示口径徽章、完整追查链与校准期限核对；清单弹窗展示业务日期、原输入、
+期限状态与补证表单。验收测试见 `backend/tests/test_date_migration.py`。
+

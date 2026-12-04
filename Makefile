@@ -7,5 +7,11 @@ install:
 backend:
 	cd backend && ./run.sh
 
+migrate-dates:
+	cd backend && .venv/bin/python migrate_observation_dates.py
+
+migrate-dates-dry:
+	cd backend && .venv/bin/python migrate_observation_dates.py --dry-run
+
 frontend:
 	cd frontend && npm run dev
